@@ -1,0 +1,408 @@
+diff --git a/app/src/main/java/ai/skydive/agent/core/AgentPrefs.kt b/app/src/main/java/ai/skydive/agent/core/AgentPrefs.kt
+index 5cfb92f..612a6b4 100644
+--- a/app/src/main/java/ai/skydive/agent/core/AgentPrefs.kt
++++ b/app/src/main/java/ai/skydive/agent/core/AgentPrefs.kt
+@@ -424,29 +424,48 @@ object AgentPrefs {
+     }
+ 
+     // Optional BYOK Cartesia Sonic 3 Voice (zero hardcoded keys or personal voices)
++    // ElevenLabs reuses the app's external-voice route: while it is set up,
++    // the getters below hand its key and voice to that route.
++    fun getElevenLabsApiKey(context: Context): String =
++        secrets.read(context, "elevenlabs_api_key").trim()
++
++    fun getElevenLabsVoiceId(context: Context): String =
++        prefs(context).getString("elevenlabs_voice_id", "")?.trim().orEmpty()
++
++    fun setElevenLabs(context: Context, apiKey: String, voiceId: String) {
++        secrets.write(context, "elevenlabs_api_key", apiKey.trim())
++        prefs(context).edit().putString("elevenlabs_voice_id", voiceId.trim()).apply()
++    }
++
++    fun hasElevenLabs(context: Context): Boolean =
++        getElevenLabsApiKey(context).isNotEmpty() && getElevenLabsVoiceId(context).isNotEmpty()
++
+     fun isCartesiaEnabled(context: Context): Boolean =
+-        prefs(context).getBoolean(KEY_CARTESIA_ENABLED, true)
++        hasElevenLabs(context) || prefs(context).getBoolean(KEY_CARTESIA_ENABLED, true)
+ 
+     fun setCartesiaEnabled(context: Context, enabled: Boolean) {
+         prefs(context).edit().putBoolean(KEY_CARTESIA_ENABLED, enabled).apply()
+     }
+ 
+     fun getCartesiaApiKey(context: Context): String =
+-        secrets.read(context, KEY_CARTESIA_API_KEY).trim()
++        if (hasElevenLabs(context)) getElevenLabsApiKey(context)
++        else secrets.read(context, KEY_CARTESIA_API_KEY).trim()
+ 
+     fun setCartesiaApiKey(context: Context, apiKey: String) {
+         secrets.write(context, KEY_CARTESIA_API_KEY, apiKey.trim())
+     }
+ 
+     fun getCartesiaVoiceId(context: Context): String =
+-        prefs(context).getString(KEY_CARTESIA_VOICE_ID, "")?.trim().orEmpty()
++        if (hasElevenLabs(context)) getElevenLabsVoiceId(context)
++        else prefs(context).getString(KEY_CARTESIA_VOICE_ID, "")?.trim().orEmpty()
+ 
+     fun setCartesiaVoiceId(context: Context, voiceId: String) {
+         prefs(context).edit().putString(KEY_CARTESIA_VOICE_ID, voiceId.trim()).apply()
+     }
+ 
+     fun getCartesiaVoiceName(context: Context): String =
+-        prefs(context).getString(KEY_CARTESIA_VOICE_NAME, "")?.trim().orEmpty()
++        if (hasElevenLabs(context)) "ElevenLabs"
++        else prefs(context).getString(KEY_CARTESIA_VOICE_NAME, "")?.trim().orEmpty()
+ 
+     fun setCartesiaVoiceName(context: Context, name: String) {
+         prefs(context).edit().putString(KEY_CARTESIA_VOICE_NAME, name.trim().take(80)).apply()
+diff --git a/app/src/main/java/ai/skydive/agent/ui/ElevenLabsVoiceCard.kt b/app/src/main/java/ai/skydive/agent/ui/ElevenLabsVoiceCard.kt
+new file mode 100644
+index 0000000..5653f53
+--- /dev/null
++++ b/app/src/main/java/ai/skydive/agent/ui/ElevenLabsVoiceCard.kt
+@@ -0,0 +1,110 @@
++package ai.skydive.agent.ui
++
++import ai.skydive.agent.core.AgentPrefs
++import ai.skydive.agent.service.McpState
++import ai.skydive.agent.voice.ElevenLabsTts
++import android.media.MediaPlayer
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.padding
++import androidx.compose.material3.Button
++import androidx.compose.material3.Card
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.OutlinedTextField
++import androidx.compose.material3.Text
++import androidx.compose.material3.TextButton
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.rememberCoroutineScope
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.text.input.PasswordVisualTransformation
++import androidx.compose.ui.unit.dp
++import java.io.File
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.withContext
++
++@Composable
++fun ElevenLabsVoiceCard() {
++    val context = LocalContext.current
++    val scope = rememberCoroutineScope()
++    var key by remember { mutableStateOf("") }
++    var voiceId by remember { mutableStateOf(AgentPrefs.getElevenLabsVoiceId(context)) }
++    var status by remember {
++        mutableStateOf(if (AgentPrefs.hasElevenLabs(context)) "ElevenLabs voice is on" else "Not set")
++    }
++    var busy by remember { mutableStateOf(false) }
++
++    Card(modifier = Modifier.fillMaxWidth()) {
++        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
++            Text("ElevenLabs voice", style = MaterialTheme.typography.titleMedium)
++            Text(status, style = MaterialTheme.typography.bodySmall)
++            OutlinedTextField(
++                value = key,
++                onValueChange = { key = it },
++                label = { Text("API key (sk_...)") },
++                singleLine = true,
++                visualTransformation = PasswordVisualTransformation(),
++                modifier = Modifier.fillMaxWidth()
++            )
++            OutlinedTextField(
++                value = voiceId,
++                onValueChange = { voiceId = it },
++                label = { Text("Voice ID") },
++                singleLine = true,
++                modifier = Modifier.fillMaxWidth()
++            )
++            Button(
++                enabled = !busy,
++                onClick = {
++                    val cleanKey = key.trim().ifEmpty { AgentPrefs.getElevenLabsApiKey(context) }
++                    val cleanVoice = voiceId.trim()
++                    if (!ElevenLabsTts.isKey(cleanKey) || cleanVoice.isEmpty()) {
++                        status = "Enter an ElevenLabs key (sk_...) and a Voice ID"
++                    } else {
++                        busy = true
++                        status = "Testing voice..."
++                        scope.launch {
++                            val file = File(context.cacheDir, "eleven_test.wav")
++                            val error = withContext(Dispatchers.IO) {
++                                ElevenLabsTts.synthesizeWav(
++                                    "Namaste, main aapka Jarvis hoon.", cleanKey, cleanVoice, 24_000, file
++                                )
++                            }
++                            busy = false
++                            if (error != null) {
++                                status = error
++                            } else {
++                                AgentPrefs.setElevenLabs(context, cleanKey, cleanVoice)
++                                AgentPrefs.setActiveVoiceProvider(context, "cartesia")
++                                McpState.notifyPrefsUpdated()
++                                key = ""
++                                status = "Saved. ElevenLabs voice is on"
++                                runCatching {
++                                    MediaPlayer().apply {
++                                        setDataSource(file.absolutePath)
++                                        setOnCompletionListener { it.release() }
++                                        prepare()
++                                        start()
++                                    }
++                                }
++                            }
++                        }
++                    }
++                }
++            ) { Text(if (busy) "Please wait" else "Test and save") }
++            TextButton(onClick = {
++                AgentPrefs.setElevenLabs(context, "", "")
++                AgentPrefs.setActiveVoiceProvider(context, "auto")
++                McpState.notifyPrefsUpdated()
++                voiceId = ""
++                status = "Removed"
++            }) { Text("Remove") }
++        }
++    }
++}
+diff --git a/app/src/main/java/ai/skydive/agent/ui/SkydiveScreens.kt b/app/src/main/java/ai/skydive/agent/ui/SkydiveScreens.kt
+index 6317290..472fff8 100644
+--- a/app/src/main/java/ai/skydive/agent/ui/SkydiveScreens.kt
++++ b/app/src/main/java/ai/skydive/agent/ui/SkydiveScreens.kt
+@@ -2362,6 +2362,7 @@ fun ConnectedHomeScreen(
+                     } // end MCP card
+                     // Card 2: Gemini API Key & Smart Voice
+                 if (page == PrefPage.AI) {
++                ElevenLabsVoiceCard()
+                 // Shared background helper that cleans, detects & verifies Google AI Studio (Gemini API) keys
+                 fun triggerSmartVoiceConnect(rawKeyInput: String, manualTap: Boolean) {
+                     val cleaned = SmartVoiceKeyHub.cleanPastedKey(rawKeyInput)
+diff --git a/app/src/main/java/ai/skydive/agent/voice/CartesiaTtsClient.kt b/app/src/main/java/ai/skydive/agent/voice/CartesiaTtsClient.kt
+index 805a8bf..273bf09 100644
+--- a/app/src/main/java/ai/skydive/agent/voice/CartesiaTtsClient.kt
++++ b/app/src/main/java/ai/skydive/agent/voice/CartesiaTtsClient.kt
+@@ -74,6 +74,7 @@ object CartesiaTtsClient {
+      * unblocks in `<5 ms` during barge-in instead of waiting for `readTimeout`.
+      */
+     fun abortActiveStream() {
++        ElevenLabsTts.abort()
+         val conn = activeStreamConn.getAndSet(null) ?: return
+         runCatching { conn.disconnect() }
+     }
+@@ -250,6 +251,11 @@ object CartesiaTtsClient {
+         if (cleanKey.isEmpty()) return CartesiaSynthResult(false, errorMessage = "Missing Cartesia API key.")
+         if (cleanVoiceId.isEmpty()) return CartesiaSynthResult(false, errorMessage = "Select or enter a Cartesia Voice ID.")
+         if (cleanText.isEmpty()) return CartesiaSynthResult(false, errorMessage = "Empty transcript.")
++        if (ElevenLabsTts.isKey(cleanKey)) {
++            val error = ElevenLabsTts.synthesizeWav(cleanText, cleanKey, cleanVoiceId, DEFAULT_SAMPLE_RATE, outFile)
++            return if (error == null) CartesiaSynthResult(true, wavFile = outFile)
++            else CartesiaSynthResult(false, errorMessage = error)
++        }
+ 
+         val payload = buildTtsPayload(
+             transcript = cleanText,
+@@ -324,6 +330,11 @@ object CartesiaTtsClient {
+         val cleanVoiceId = voiceId.trim()
+         val cleanText = text.trim()
+         if (cleanKey.isEmpty() || cleanVoiceId.isEmpty() || cleanText.isEmpty()) return false
++        if (ElevenLabsTts.isKey(cleanKey)) {
++            return ElevenLabsTts.stream(
++                cleanText, cleanKey, cleanVoiceId, DEFAULT_SAMPLE_RATE, cancelled, onPcmChunk, onError
++            )
++        }
+ 
+         val payload = buildTtsPayload(
+             transcript = cleanText,
+diff --git a/app/src/main/java/ai/skydive/agent/voice/ElevenLabsTts.kt b/app/src/main/java/ai/skydive/agent/voice/ElevenLabsTts.kt
+new file mode 100644
+index 0000000..b016f21
+--- /dev/null
++++ b/app/src/main/java/ai/skydive/agent/voice/ElevenLabsTts.kt
+@@ -0,0 +1,138 @@
++package ai.skydive.agent.voice
++
++import java.io.File
++import java.net.HttpURLConnection
++import java.net.URL
++import java.net.URLEncoder
++import java.util.concurrent.atomic.AtomicBoolean
++import java.util.concurrent.atomic.AtomicReference
++
++/**
++ * ElevenLabs text-to-speech. Audio is requested as 24 kHz 16-bit mono PCM and
++ * resampled to whatever rate the caller's AudioTrack uses.
++ */
++object ElevenLabsTts {
++
++    private const val SOURCE_RATE = 24_000
++    private const val MODEL_ID = "eleven_flash_v2_5"
++    private val active = AtomicReference<HttpURLConnection?>(null)
++
++    /** ElevenLabs keys start with `sk_`; Cartesia (`sk_car_`) and OpenRouter (`sk-or-`) do not match. */
++    fun isKey(key: String): Boolean = key.startsWith("sk_") && !key.startsWith("sk_car_")
++
++    fun abort() {
++        val conn = active.getAndSet(null) ?: return
++        runCatching { conn.disconnect() }
++    }
++
++    private fun open(text: String, apiKey: String, voiceId: String): HttpURLConnection {
++        val id = URLEncoder.encode(voiceId.trim(), "UTF-8")
++        val url = URL("https://api.elevenlabs.io/v1/text-to-speech/$id/stream?output_format=pcm_$SOURCE_RATE")
++        val body = org.json.JSONObject().put("text", text).put("model_id", MODEL_ID).toString()
++        val conn = url.openConnection() as HttpURLConnection
++        conn.requestMethod = "POST"
++        conn.connectTimeout = 5_000
++        conn.readTimeout = 12_000
++        conn.doOutput = true
++        conn.setRequestProperty("xi-api-key", apiKey.trim())
++        conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
++        active.set(conn)
++        conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
++        return conn
++    }
++
++    fun stream(
++        text: String,
++        apiKey: String,
++        voiceId: String,
++        sampleRate: Int,
++        cancelled: AtomicBoolean,
++        onPcmChunk: (ByteArray) -> Unit,
++        onError: (String) -> Unit
++    ): Boolean {
++        if (cancelled.get()) return false
++        var conn: HttpURLConnection? = null
++        var received = false
++        try {
++            val opened = open(text, apiKey, voiceId)
++            conn = opened
++            val code = opened.responseCode
++            if (code !in 200..299) {
++                if (!cancelled.get()) onError("ElevenLabs HTTP $code: check API key, Voice ID and credits.")
++                return false
++            }
++            val resampler = Resampler(SOURCE_RATE, sampleRate)
++            val buf = ByteArray(4096)
++            opened.inputStream.use { input ->
++                while (!cancelled.get()) {
++                    val read = input.read(buf)
++                    if (read < 0) break
++                    val out = resampler.process(buf, read)
++                    if (out.isNotEmpty() && !cancelled.get()) {
++                        received = true
++                        onPcmChunk(out)
++                    }
++                }
++            }
++            return received
++        } catch (t: Throwable) {
++            if (!cancelled.get() && !received) onError("ElevenLabs: ${t.message ?: "network error"}")
++            return received
++        } finally {
++            conn?.let {
++                active.compareAndSet(it, null)
++                if (cancelled.get()) runCatching { it.disconnect() }
++            }
++        }
++    }
++
++    /** Writes a WAV file for the voice test button. Returns null on success, else the error. */
++    fun synthesizeWav(text: String, apiKey: String, voiceId: String, sampleRate: Int, outFile: File): String? {
++        val pcm = java.io.ByteArrayOutputStream()
++        var error: String? = null
++        val ok = stream(text, apiKey, voiceId, sampleRate, AtomicBoolean(false), { pcm.write(it) }, { error = it })
++        if (!ok) return error ?: "ElevenLabs returned no audio."
++        val data = pcm.toByteArray()
++        val header = java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN)
++        header.put("RIFF".toByteArray()).putInt(36 + data.size).put("WAVEfmt ".toByteArray())
++        header.putInt(16).putShort(1).putShort(1).putInt(sampleRate).putInt(sampleRate * 2)
++        header.putShort(2).putShort(16).put("data".toByteArray()).putInt(data.size)
++        outFile.outputStream().use { it.write(header.array()); it.write(data) }
++        return null
++    }
++
++    /** Streaming linear resampler for 16-bit little-endian mono PCM. */
++    internal class Resampler(private val from: Int, private val to: Int) {
++        private var oddByte = -1
++        private var previous = 0
++        private var position = 0L // in units of 1/to source samples, relative to `previous`
++        private var primed = false
++
++        fun process(input: ByteArray, length: Int): ByteArray {
++            val out = java.io.ByteArrayOutputStream(length * to / from + 8)
++            for (i in 0 until length) {
++                val b = input[i].toInt() and 0xFF
++                if (oddByte < 0) {
++                    oddByte = b
++                    continue
++                }
++                val sample = ((b shl 8) or oddByte).toShort().toInt()
++                oddByte = -1
++                if (!primed) {
++                    previous = sample
++                    primed = true
++                    continue
++                }
++                while (position < to) {
++                    val value = previous + ((sample - previous) * position / to).toInt()
++                    out.write(value and 0xFF)
++                    out.write((value shr 8) and 0xFF)
++                    position += from
++                }
++                position -= to
++                previous = sample
++            }
++            return out.toByteArray()
++        }
++    }
++}
+diff --git a/app/src/main/java/ai/skydive/agent/voice/GeminiLiveWebSocketClient.kt b/app/src/main/java/ai/skydive/agent/voice/GeminiLiveWebSocketClient.kt
+index 6f2d660..ddacc31 100644
+--- a/app/src/main/java/ai/skydive/agent/voice/GeminiLiveWebSocketClient.kt
++++ b/app/src/main/java/ai/skydive/agent/voice/GeminiLiveWebSocketClient.kt
+@@ -509,7 +509,7 @@ object CartesiaWebSocketPool {
+ 
+     private fun ensureConnected(apiKey: String): LightweightTlsWebSocket? {
+         val cleanKey = apiKey.trim()
+-        if (cleanKey.isEmpty()) return null
++        if (cleanKey.isEmpty() || ElevenLabsTts.isKey(cleanKey)) return null
+         synchronized(lock) {
+             val current = ws
+             val idleTooLong = System.currentTimeMillis() - lastUsedAtMs > 25_000L
+@@ -627,6 +627,9 @@ object CartesiaWebSocketPool {
+         onError: (String) -> Unit
+     ): Boolean {
+         if (cancelled.get()) return false
++        if (ElevenLabsTts.isKey(apiKey.trim())) {
++            return ElevenLabsTts.stream(text, apiKey, voiceId, sampleRate, cancelled, onPcmChunk, onError)
++        }
+         val turn = openTurnSession(apiKey, voiceId, language, modelId, sampleRate, speed, volume) ?: return false
+         if (!turn.pushChunk(text, maxBufferDelayMs = 0)) {
+             cancelContext(turn.contextId)
+diff --git a/app/src/main/java/ai/skydive/agent/voice/JarvisLiveAudioEngine.kt b/app/src/main/java/ai/skydive/agent/voice/JarvisLiveAudioEngine.kt
+index 5adec2f..e707d72 100644
+--- a/app/src/main/java/ai/skydive/agent/voice/JarvisLiveAudioEngine.kt
++++ b/app/src/main/java/ai/skydive/agent/voice/JarvisLiveAudioEngine.kt
+@@ -1881,6 +1881,7 @@ class JarvisLiveAudioEngine(
+         cartesiaEpoch.incrementAndGet()
+         cartesiaCancelToken.set(true)
+         CartesiaWebSocketPool.cancelAllActiveContexts()
++        ElevenLabsTts.abort()
+         synchronized(cartesiaLock) {
+             cartesiaSentenceBuf.clear()
+         }
+@@ -2205,6 +2206,7 @@ class JarvisLiveAudioEngine(
+         cartesiaQueue?.close()
+         cartesiaQueue = null
+         CartesiaWebSocketPool.cancelAllActiveContexts()
++        ElevenLabsTts.abort()
+         stopAudioHardware()
+         cloudVoices.release(this)
+         runCatching { ws?.abortNow() }
