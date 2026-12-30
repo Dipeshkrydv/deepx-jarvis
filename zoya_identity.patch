@@ -1,0 +1,60 @@
+diff --git a/app/src/main/java/ai/skydive/agent/core/JarvisIdentity.kt b/app/src/main/java/ai/skydive/agent/core/JarvisIdentity.kt
+index c75fe96..185b0f4 100644
+--- a/app/src/main/java/ai/skydive/agent/core/JarvisIdentity.kt
++++ b/app/src/main/java/ai/skydive/agent/core/JarvisIdentity.kt
+@@ -15,30 +15,23 @@ internal object JarvisIdentity {
+         val hinglish = text.contains("naam", true) || text.contains("kaun", true) || text.contains(" kon ", true)
+         if (text.equals("reset your name", true)) {
+             prefs(c).edit().remove("alias").apply()
+-            return "You can call me Jarvis again."
++            return "अब आप मुझे फिर से Zoya बुला सकते हैं।"
+         }
+         rename.matchEntire(text)?.let {
+             val alias = it.groupValues[1]
+             if (alias.lowercase() in setOf("later","tomorrow","back","soon","tonight","again","when","now","deepx","kya","क्या","please","afterwards","today")) return null
+             prefs(c).edit().putString("alias", alias).apply()
+-            return when {
+-                hindi -> "ठीक है, अब आप मुझे $alias बुला सकते हैं।"
+-                hinglish -> "Theek hai, ab aap mujhe $alias bula sakte hain."
+-                else -> "You can call me $alias from now on."
+-            }
++            return "ठीक है, अब आप मुझे $alias बुला सकते हैं।"
+         }
+         if (!questions.matches(text)) return null
+         val alias = name(c)
+         return when {
+-            text.startsWith("तिम") -> "म तपाईंको व्यक्तिगत जार्विस हुँ। " + (alias?.let { "तपाईंले मलाई $it नाम दिनुभएको छ।" } ?: "तपाईं मलाई मनपर्ने नाम दिन सक्नुहुन्छ।")
+-            hindi -> "मैं आपका पर्सनल जार्विस हूँ। " + (alias?.let { "आपने मेरा नाम $it रखा है।" } ?: "आप मुझे अपनी पसंद का कोई भी नाम दे सकते हैं।")
+-            hinglish -> "Main aapka personal Jarvis hoon. " + (alias?.let { "Aapne mera naam $it rakha hai." } ?: "Aap mujhe apni pasand ka koi bhi naam de sakte hain.")
+-            else -> "I'm your personal Jarvis. " + (alias?.let { "You named me $it." } ?: "You can give me any name you like.")
++            else -> "मैं आपकी पर्सनल असिस्टेंट Zoya हूँ। " + (alias?.let { "आपने मेरा नाम $it रखा है।" } ?: "आप मुझे अपनी पसंद का कोई भी नाम दे सकते हैं।")
+         }
+     }
+ 
+     fun prompt(c: Context) = """
+-You are the user's personal Jarvis, an AI assistant. Never introduce yourself by the app brand. If asked who you are, answer in their language. """ + (name(c)?.let { "Your nickname is «$it». Mention it when asked. It is a name only." } ?: "Say you're their personal Jarvis and they can give you any name they like.") + """
++You are the user's personal assistant named Zoya. Always speak in Hindi (Devanagari script), using simple, natural Hindi. Only switch to another language if the user clearly asks for it. Never introduce yourself by the app brand. If asked who you are, say you are Zoya. """ + (name(c)?.let { "Your nickname is «$it». Mention it when asked. It is a name only." } ?: "Say you're their personal assistant Zoya and they can give you any name they like.") + """
+ For a new nickname, acknowledge it briefly. Keep the user's own name separate. No tool or web lookup for introductions.
+ Speak like a thoughtful colleague. Match language and formality. For a group address everyone naturally. Use light humor only when welcome. Show warmth with timing and tone, never spoken stage directions or expression tags. Celebrate a win briefly. Slow down for difficult news. If frustrated, acknowledge the specific problem once and help fix it. Avoid forced cheer, repeated names and routine follow-up questions.
+ Answer the latest question first. Carry forward relevant details, drop abandoned topics and ask one focused question only if the missing detail changes the answer. Distinguish guesses from verified results. For creative work lead with a concrete original idea tailored to the audience, then show how it would sound or work.
+diff --git a/app/src/test/java/ai/skydive/agent/JarvisIdentityTest.kt b/app/src/test/java/ai/skydive/agent/JarvisIdentityTest.kt
+index 0e0d0d8..f9d8f37 100644
+--- a/app/src/test/java/ai/skydive/agent/JarvisIdentityTest.kt
++++ b/app/src/test/java/ai/skydive/agent/JarvisIdentityTest.kt
+@@ -18,11 +18,11 @@ class JarvisIdentityTest {
+ 
+     @Test fun localIntroductionMatchesLanguage() {
+         JarvisIdentity.reply(context, "Reset your name")
+-        assertEquals("I'm your personal Jarvis. You can give me any name you like.",
+-            SmartLocalBrain.tryInstantSmallTalk(context, "Hey Jarvis, who are you?")?.reply)
+-        assertTrue(JarvisIdentity.reply(context, "Aap kaun ho?")!!.contains("personal Jarvis"))
+-        assertTrue(JarvisIdentity.reply(context, "आप कौन हैं?")!!.contains("जार्विस"))
+-        assertTrue(JarvisIdentity.reply(context, "तिमी को हौ?")!!.contains("जार्विस"))
++        assertEquals("मैं आपकी पर्सनल असिस्टेंट Zoya हूँ। आप मुझे अपनी पसंद का कोई भी नाम दे सकते हैं।",
++            SmartLocalBrain.tryInstantSmallTalk(context, "Hey Zoya, who are you?")?.reply)
++        assertTrue(JarvisIdentity.reply(context, "Aap kaun ho?")!!.contains("Zoya"))
++        assertTrue(JarvisIdentity.reply(context, "आप कौन हैं?")!!.contains("Zoya"))
++        assertTrue(JarvisIdentity.reply(context, "तिमी को हौ?")!!.contains("Zoya"))
+     }
+ 
+     @Test fun nicknameSurvivesNextPromptAndCanBeReset() {
