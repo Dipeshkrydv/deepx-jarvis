@@ -1,6 +1,5 @@
-name: Build Skydive Android Debug APK
-
-on:
+name: Apply ZOYA changes
+        run: git apply 0001-Rename-assistant-to-ZOYA-and-lock-the-name.patch
   push:
     branches: [ main, master ]
   workflow_dispatch:
